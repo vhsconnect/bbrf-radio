@@ -26,6 +26,12 @@ defmodule BBRF.Sync.Receiver do
   credit from their own stations' titles and can split it differently,
   and mixing the two would make a credit neither of them found.
 
+  An ingest node goes on resolving artists while it pushes, so a tag,
+  alias, link or credit artist can arrive for an artist the node added
+  after its `artists` push passed. Rather than fail the batch on the
+  foreign key, the hub leaves such rows out; the next sync sends the
+  whole catalogue again and brings them.
+
   A station any ingest node sent as 'removed' in the last
   REMOVED_TTL_DAYS (30) stays removed whatever the others send:
   each node only learns of a removal at its own catalogue sync, and the
@@ -56,6 +62,8 @@ defmodule BBRF.Sync.Receiver do
   }
 
   @tables ["track_observations" | Map.keys(@keys)]
+  # the rows of an artist, each with a foreign key on artists
+  @artist_rows ~w(artist_tags artist_aliases artist_links)
 
   def removed_ttl_days, do: Env.int("REMOVED_TTL_DAYS", 30)
 
@@ -192,22 +200,46 @@ defmodule BBRF.Sync.Receiver do
     {only, only_params} = only(table, caller)
     {on_conflict, params} = on_conflict(table, columns)
 
-    Repo.query!(
-      """
-      WITH v(#{quoted}) AS (VALUES #{Enum.map_join(rows, ", ", fn _ -> row end)})
-      INSERT INTO #{table} (#{quoted})
-      SELECT * FROM v WHERE #{only}
-      #{on_conflict}
-      """,
-      List.flatten(rows) ++ only_params ++ params
-    )
+    %{num_rows: written} =
+      Repo.query!(
+        """
+        WITH v(#{quoted}) AS (VALUES #{Enum.map_join(rows, ", ", fn _ -> row end)})
+        INSERT INTO #{table} (#{quoted})
+        SELECT * FROM v WHERE #{only}
+        #{on_conflict}
+        """,
+        List.flatten(rows) ++ only_params ++ params
+      )
+
+    left_out(table, rows, written)
   end
+
+  # an upsert writes every row that gets past only/3, so the rest of an
+  # artist's rows wait for their artist. artist_credit_artists also leaves
+  # out the rows of credits another node resolved, and track_observations
+  # the plays it already has, so nothing can be read from their counts
+  defp left_out(table, rows, written) when table in @artist_rows do
+    left = length(rows) - written
+
+    if left > 0,
+      do:
+        Logger.info(
+          "sync: #{left} #{table} rows wait for the next sync, their artist is not here yet"
+        )
+
+    :ok
+  end
+
+  defp left_out(_table, _rows, _written), do: :ok
 
   # which of the rows sent go in at all
   defp only("artist_credit_artists", caller),
     do:
-      {"artist_credit_id IN (SELECT id FROM artist_credits WHERE resolved_by = ?)",
-       [origin!(caller)]}
+      {"v.artist_credit_id IN (SELECT id FROM artist_credits WHERE resolved_by = ?) " <>
+         "AND v.artist_mbid IN (SELECT mbid FROM artists)", [origin!(caller)]}
+
+  defp only(table, _caller) when table in @artist_rows,
+    do: {"v.artist_mbid IN (SELECT mbid FROM artists)", []}
 
   # observed_at is ISO 8601 text, so the window is compared as text
   # bounds, which lets idx_track_obs_station_time serve it

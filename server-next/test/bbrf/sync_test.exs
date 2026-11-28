@@ -294,6 +294,112 @@ defmodule BBRF.SyncTest do
              end)
   end
 
+  defp artist_rows(repo) do
+    on(repo, fn ->
+      Map.new(~w(artist_tags artist_aliases artist_links artist_credit_artists), fn table ->
+        %{rows: [[count]]} = Repo.query!("SELECT COUNT(*) FROM #{table}")
+        {table, count}
+      end)
+    end)
+  end
+
+  # config/test.exs keeps info logs out, and capture_log does not override that
+  defp capture_info_log(fun) do
+    level = Logger.level()
+    Logger.configure(level: :info)
+
+    try do
+      ExUnit.CaptureLog.capture_log(fun)
+    after
+      Logger.configure(level: level)
+    end
+  end
+
+  test "leaves out an artist's rows while the artist is missing, and takes them on the next sync",
+       ctx do
+    on(ctx.ingest, fn ->
+      Repo.query!(
+        "INSERT INTO artists (mbid, name, fetched_at) VALUES ('mbid-1', 'Beyoncé', '2026-10-29')"
+      )
+
+      Repo.query!(
+        "INSERT INTO artist_credits (id, name, status, attempts, checked_at) VALUES (1, 'Beyoncé', 'resolved', 1, '2026-10-29')"
+      )
+
+      Repo.query!(
+        "INSERT INTO artist_credit_artists (artist_credit_id, position, artist_mbid) VALUES (1, 0, 'mbid-1')"
+      )
+    end)
+
+    {:ok, _} = Sync.sync(node())
+
+    # what an ingest node sends for an artist it resolved after its artists
+    # push passed: no row has its artist here, and one used to fail the batch.
+    # handle_call runs in the hub's repo, so its log can be read here
+    late = [
+      {"artist_tags", [["mbid-late", "jazz", 1, true]]},
+      {"artist_aliases", [["mbid-late", "The Late", nil, false]]},
+      {"artist_links", [["mbid-late", "https://late.example", "streaming"]]},
+      {"artist_credit_artists", [[1, 1, "mbid-late", nil, nil]]}
+    ]
+
+    state = %{ingest_nodes: [node()], caller_node: nil}
+
+    log =
+      capture_info_log(fn ->
+        on(ctx.hub, fn ->
+          Enum.each(late, fn {table, rows} ->
+            message = {:rows, table, Sync.columns(table), rows}
+
+            assert {:reply, :ok, ^state} =
+                     Receiver.handle_call(message, {self(), make_ref()}, state)
+          end)
+        end)
+      end)
+
+    assert artist_rows(ctx.hub) == %{
+             "artist_tags" => 0,
+             "artist_aliases" => 0,
+             "artist_links" => 0,
+             "artist_credit_artists" => 1
+           }
+
+    refute log =~ "FOREIGN KEY"
+    assert log =~ "sync: 1 artist_links rows wait for the next sync"
+
+    # the next sync sends the artist, and its rows again
+    on(ctx.ingest, fn ->
+      Repo.query!(
+        "INSERT INTO artists (mbid, name, fetched_at) VALUES ('mbid-late', 'Late', '2026-10-29')"
+      )
+
+      Repo.query!(
+        "INSERT INTO artist_tags (artist_mbid, tag, votes, genre) VALUES ('mbid-late', 'jazz', 1, true)"
+      )
+
+      Repo.query!(
+        "INSERT INTO artist_aliases (artist_mbid, alias, locale, primary_alias) VALUES ('mbid-late', 'The Late', NULL, false)"
+      )
+
+      Repo.query!(
+        "INSERT INTO artist_links (artist_mbid, url, kind) VALUES ('mbid-late', 'https://late.example', 'streaming')"
+      )
+
+      Repo.query!(
+        "INSERT INTO artist_credit_artists (artist_credit_id, position, artist_mbid) VALUES (1, 1, 'mbid-late')"
+      )
+    end)
+
+    assert {:ok, %{artists: 8}} = Sync.sync(node())
+
+    assert artist_rows(ctx.hub) == %{
+             "artist_tags" => 1,
+             "artist_aliases" => 1,
+             "artist_links" => 1,
+             "artist_credit_artists" => 2
+           }
+  end
+
   defp credit(status, mbids) do
     Enum.each(mbids, fn mbid ->
       Repo.query!(
