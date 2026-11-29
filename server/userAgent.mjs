@@ -1,1 +1,1 @@
-export const userAgent = 'vhsconnect/bbrf-radio v0.11.1'
+export const userAgent = 'vhsconnect/bbrf-radio v0.11.2'
