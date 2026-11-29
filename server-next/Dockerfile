@@ -22,10 +22,12 @@ FROM ${ELIXIR_IMAGE} AS build
 
 ENV MIX_ENV=prod
 
-WORKDIR /app
+WORKDIR /app/server-next
 
 RUN mix local.hex --force && mix local.rebar --force
 
+# mix.exs reads the version from ../package.json
+COPY package.json ../
 COPY server-next/mix.exs server-next/mix.lock ./
 RUN mix deps.get --only prod
 
@@ -64,7 +66,7 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=sops /sops /usr/local/bin/sops
-COPY --from=build /app/_build/prod/rel/bbrf ./
+COPY --from=build /app/server-next/_build/prod/rel/bbrf ./
 COPY --from=web /app/index.js /app/index.html /app/styles.css /app/favicon-16x16.png ./static/
 COPY scripts/launch.fish ./
 

@@ -1,10 +1,17 @@
 defmodule BBRF.MixProject do
   use Mix.Project
 
+  # package.json at the repo root is the single source of the version
+  @version "../package.json"
+           |> Path.expand(__DIR__)
+           |> File.read!()
+           |> JSON.decode!()
+           |> Map.fetch!("version")
+
   def project do
     [
       app: :bbrf,
-      version: "0.11.0",
+      version: @version,
       elixir: "~> 1.16",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),

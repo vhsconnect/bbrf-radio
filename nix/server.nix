@@ -10,8 +10,9 @@ let
   pname = "bbrf";
   version = (lib.importJSON ../package.json).version;
   src = lib.fileset.toSource {
-    root = ../server-next;
+    root = ../.;
     fileset = lib.fileset.unions [
+      ../package.json
       ../server-next/mix.exs
       ../server-next/mix.lock
       ../server-next/config
@@ -19,6 +20,8 @@ let
       ../server-next/priv
     ];
   };
+  # mix.exs reads the version from ../package.json
+  sourceRoot = "source/server-next";
 
   # copied, not linked, so the closure does not hold the node server and its node_modules
   static = runCommand "bbrf-static-${version}" { } ''
@@ -28,11 +31,11 @@ let
   '';
 in
 beamPackages.mixRelease {
-  inherit pname version src;
+  inherit pname version src sourceRoot;
 
   mixFodDeps = beamPackages.fetchMixDeps {
     pname = "${pname}-deps";
-    inherit version src;
+    inherit version src sourceRoot;
     hash = "sha256-MVAhWaDpnIuQHs4EMF2TvlrH30g8G3KISJD2xxn9fUA=";
   };
 
