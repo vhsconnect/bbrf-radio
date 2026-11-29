@@ -9,7 +9,7 @@ Scores every station played in the last `METRICS_WINDOW_DAYS` on each metric and
     make metrics                                                     # on the host
     docker compose exec bbrf bin/bbrf eval "BBRF.Metrics.CLI.main()" # in the container
 
-The ingester can keep running. The CLI reads a chunk of stations at a time and writes it in one statement, so the ingester's writes get in between.
+The ingester can keep running. The CLI reads a chunk of stations at a time and writes it in one statement, so the ingester's writes get in between. Each query gets half an hour, so a run takes as long as it takes.
 
 | | `make metrics` | `docker compose exec` |
 |---|---|---|

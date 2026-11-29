@@ -36,7 +36,7 @@ beamPackages.mixRelease {
   mixFodDeps = beamPackages.fetchMixDeps {
     pname = "${pname}-deps";
     inherit version src sourceRoot;
-    hash = "sha256-MVAhWaDpnIuQHs4EMF2TvlrH30g8G3KISJD2xxn9fUA=";
+    hash = "sha256-jSGso4snO1it6WhnXl2Oa2oQe3T19fdciVsrJfSAkUg=";
   };
 
   # exqlite would download a precompiled NIF, which the sandbox forbids
